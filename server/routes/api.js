@@ -20,7 +20,7 @@ const ForumPost = require('../models/ForumPost');
 const StudySchedule = require('../models/StudySchedule');
 
 const { protect, authorize } = require('../middleware/authMiddleware');
-const { generateStudyPlan, getRecommendations } = require('../utils/aiHelper');
+const { generateStudyPlan, getRecommendations, chatWithAI, rescheduleWithAI } = require('../utils/aiHelper');
 
 // --- HELPER: Generate JWT ---
 const generateToken = (id) => {
@@ -832,26 +832,107 @@ router.get('/study/predict', protect, async (req, res) => {
 router.post('/study/chat', protect, async (req, res) => {
   try {
     const { message } = req.body;
-    const { GoogleGenerativeAI } = require("@google/generative-ai");
-    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+    const reply = await chatWithAI(message);
+    res.json({ reply });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
 
-    const chat = model.startChat({
-      history: [
-        {
-          role: "user",
-          parts: [{ text: "You are a helpful study assistant. Help me with my study topics, explain concepts, and provide study tips." }],
-        },
-        {
-          role: "model",
-          parts: [{ text: "Hello! I'm your AI Study Assistant. How can I help you today?" }],
-        },
-      ],
+// Reschedule Missed Tasks
+router.post('/study/reschedule', protect, async (req, res) => {
+  try {
+    const schedule = await StudySchedule.findOne({ userId: req.user._id }).sort({ createdAt: -1 });
+    if (!schedule) return res.status(404).json({ message: 'No active schedule found' });
+
+    // 1. Get all incomplete tasks
+    const missedTasks = [];
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    schedule.schedule.forEach(day => {
+      const dayDate = new Date(day.date);
+      dayDate.setHours(0, 0, 0, 0);
+      
+      day.tasks.forEach(task => {
+        if (!task.isCompleted && dayDate < today) {
+          missedTasks.push(task.name);
+        }
+      });
     });
 
-    const result = await chat.sendMessage(message);
-    const response = await result.response;
-    res.json({ reply: response.text() });
+    if (missedTasks.length === 0) {
+      return res.json({ message: "No missed tasks to reschedule!", schedule });
+    }
+
+    // 2. Use AI to redistribute missed tasks + remaining tasks
+    const remainingDays = Math.max(1, Math.floor((new Date(schedule.endDate) - today) / (1000 * 60 * 60 * 24)));
+    
+    const newAiSchedule = await rescheduleWithAI(
+      missedTasks,
+      schedule.aiContext.userGoals,
+      remainingDays,
+      schedule.endDate,
+      schedule.dailyStudyHours
+    );
+
+    // 3. Update the schedule in DB
+    // We'll keep the old tasks that were completed, and replace the future/missed ones
+    const completedTasksByDay = schedule.schedule
+      .filter(day => new Date(day.date) < today)
+      .map(day => ({
+        date: day.date,
+        tasks: day.tasks.filter(t => t.isCompleted)
+      }));
+
+    const newDays = newAiSchedule.map(day => ({
+      date: new Date(day.date),
+      tasks: day.tasks.map(task => ({
+        name: task.name,
+        duration: task.duration,
+        priority: task.priority,
+        isCompleted: false
+      }))
+    }));
+
+    schedule.schedule = [...completedTasksByDay, ...newDays];
+    await schedule.save();
+
+    res.json(schedule);
+  } catch (error) {
+    console.error("Reschedule Error:", error);
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// Get Weekly Study Activity (Last 7 days)
+router.get('/study/weekly-activity', protect, async (req, res) => {
+  try {
+    const today = new Date();
+    const last7Days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      last7Days.push(d.toISOString().split('T')[0]);
+    }
+
+    const schedule = await StudySchedule.findOne({ userId: req.user._id }).sort({ createdAt: -1 });
+    
+    const activityData = last7Days.map(dateStr => {
+      const dayData = schedule?.schedule.find(d => d.date.toISOString().split('T')[0] === dateStr);
+      const completedTasks = dayData?.tasks.filter(t => t.isCompleted).length || 0;
+      const totalTasks = dayData?.tasks.length || 0;
+      
+      return {
+        date: dateStr,
+        name: new Date(dateStr).toLocaleDateString('en-US', { weekday: 'short' }),
+        completed: completedTasks,
+        total: totalTasks,
+        progress: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0
+      };
+    });
+
+    res.json(activityData);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

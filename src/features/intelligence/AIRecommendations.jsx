@@ -17,12 +17,13 @@ const AIRecommendations = () => {
   const fetchRecommendations = async () => {
     try {
       setLoading(true);
-      const { data } = await axios.get('/api/study/recommendations');
+      const { data } = await axios.get('/study/recommendations');
       setRecommendations(data.recommendations || []);
       setError(null);
     } catch (err) {
       console.error('Error fetching recommendations:', err);
-      setError('Failed to load personalized recommendations.');
+      const msg = err.response?.data?.message || 'Failed to load personalized recommendations.';
+      setError(msg);
     } finally {
       setLoading(false);
     }

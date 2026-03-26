@@ -24,6 +24,7 @@ const StudyPlanner = () => {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
   const [schedule, setSchedule] = useState(null);
   const [recommendations, setRecommendations] = useState([]);
   const [showForm, setShowForm] = useState(false);
@@ -44,7 +45,7 @@ const StudyPlanner = () => {
   const fetchCurrentSchedule = async () => {
     try {
       setLoading(true);
-      const { data } = await axios.get('/api/study/current');
+      const { data } = await axios.get('/study/current');
       setSchedule(data);
     } catch (error) {
       console.error('Error fetching schedule:', error);
@@ -55,7 +56,7 @@ const StudyPlanner = () => {
 
   const fetchRecommendations = async () => {
     try {
-      const { data } = await axios.get('/api/study/recommendations');
+      const { data } = await axios.get('/study/recommendations');
       setRecommendations(data.recommendations || []);
     } catch (error) {
       console.error('Error fetching recommendations:', error);
@@ -66,7 +67,7 @@ const StudyPlanner = () => {
     e.preventDefault();
     try {
       setGenerating(true);
-      const { data } = await axios.post('/api/study/generate', {
+      const { data } = await axios.post('/study/generate', {
         ...formData,
         targetSubjects: formData.targetSubjects.split(',').map(s => s.trim())
       });
@@ -74,15 +75,32 @@ const StudyPlanner = () => {
       setShowForm(false);
     } catch (error) {
       console.error('Error generating plan:', error);
+      const msg = error.response?.data?.message || 'Failed to generate plan. Please try again.';
+      alert(msg);
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleReschedule = async () => {
+    try {
+      setRescheduling(true);
+      const { data } = await axios.post('/study/reschedule');
+      setSchedule(data);
+      alert('Missed tasks have been successfully redistributed into your remaining schedule!');
+    } catch (error) {
+      console.error('Error rescheduling:', error);
+      const msg = error.response?.data?.message || 'Failed to reschedule. Make sure you have missed tasks and try again.';
+      alert(msg);
+    } finally {
+      setRescheduling(false);
     }
   };
 
   const toggleTaskStatus = async (dateIndex, taskIndex) => {
     try {
       const isCompleted = !schedule.schedule[dateIndex].tasks[taskIndex].isCompleted;
-      const { data } = await axios.put('/api/study/task/status', {
+      const { data } = await axios.put('/study/task/status', {
         scheduleId: schedule._id,
         dateIndex,
         taskIndex,
@@ -112,13 +130,26 @@ const StudyPlanner = () => {
           </h1>
           <p className="text-slate-400 mt-1">Intelligent schedules tailored to your goals</p>
         </div>
-        <Button 
-          onClick={() => setShowForm(true)}
-          className="flex items-center gap-2"
-        >
-          <Plus className="w-4 h-4" />
-          {schedule ? 'Generate New Plan' : 'Create Study Plan'}
-        </Button>
+        <div className="flex gap-3">
+          {schedule && (
+            <Button 
+              variant="outline"
+              onClick={handleReschedule}
+              className="flex items-center gap-2 border-primary/50 text-primary hover:bg-primary/10"
+              disabled={rescheduling}
+            >
+              {rescheduling ? <Loader2 className="w-4 h-4 animate-spin" /> : <TrendingUp className="w-4 h-4" />}
+              Reschedule Missed
+            </Button>
+          )}
+          <Button 
+            onClick={() => setShowForm(true)}
+            className="flex items-center gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            {schedule ? 'Generate New Plan' : 'Create Study Plan'}
+          </Button>
+        </div>
       </header>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">

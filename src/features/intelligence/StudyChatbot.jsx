@@ -31,11 +31,12 @@ const StudyChatbot = () => {
     setLoading(true);
 
     try {
-      const { data } = await axios.post('/api/study/chat', { message: userMessage });
+      const { data } = await axios.post('/study/chat', { message: userMessage });
       setChatHistory(prev => [...prev, { role: 'model', text: data.reply }]);
     } catch (error) {
       console.error('Chat error:', error);
-      setChatHistory(prev => [...prev, { role: 'model', text: "Sorry, I'm having trouble connecting right now. Please try again later." }]);
+      const msg = error.response?.data?.message || "Sorry, I'm having trouble connecting right now. Please try again later.";
+      setChatHistory(prev => [...prev, { role: 'model', text: msg }]);
     } finally {
       setLoading(false);
     }
