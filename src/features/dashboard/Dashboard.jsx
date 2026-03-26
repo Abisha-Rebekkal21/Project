@@ -32,17 +32,20 @@ const StatCard = ({ title, value, icon, trend, color }) => (
 const Dashboard = () => {
   const [stats, setStats] = useState(null);
   const [prsData, setPrsData] = useState(null);
+  const [studySchedule, setStudySchedule] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [statsRes, prsRes] = await Promise.all([
-          api.get('/analytics'),
-          api.get('/readiness-score')
+        const [statsRes, prsRes, studyRes] = await Promise.all([
+          api.get('/api/analytics'),
+          api.get('/api/readiness-score'),
+          api.get('/api/study/current')
         ]);
         setStats(statsRes.data);
         setPrsData(prsRes.data);
+        setStudySchedule(studyRes.data);
       } catch (err) {
         console.error("Failed to fetch dashboard data", err);
       } finally {
@@ -51,6 +54,13 @@ const Dashboard = () => {
     };
     fetchData();
   }, []);
+
+  // Calculate study progress
+  const studyProgress = studySchedule ? (() => {
+    const allTasks = studySchedule.schedule.flatMap(d => d.tasks);
+    const completed = allTasks.filter(t => t.isCompleted).length;
+    return Math.round((completed / allTasks.length) * 100) || 0;
+  })() : 0;
 
   // Mock data for UI demo if API returns empty/error or while loading
   const mockData = {
@@ -82,6 +92,7 @@ const Dashboard = () => {
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <StatCard title="Study Progress" value={`${studyProgress}%`} icon={<FiActivity />} trend={studySchedule?.title} color="text-primary" />
         <StatCard title="Total Solved" value={stats?.difficultyCounts?.reduce((acc, curr) => acc + curr.count, 0) || 23} icon={<FiCode />} trend="+5 this week" color="text-blue-500" />
         <StatCard title="Placement Readiness" value={prsData ? `${prsData.prs}%` : '78%'} icon={<FiTrendingUp />} trend="Target: 90%+" color="text-emerald-500" />
         <StatCard title="Topics Mastered" value="12" icon={<FiCheckCircle />} trend="+2 this week" color="text-green-500" />

@@ -17,8 +17,10 @@ const MockInterview = require('../models/MockInterview');
 const Resource = require('../models/Resource');
 const MentorSession = require('../models/MentorSession');
 const ForumPost = require('../models/ForumPost');
+const StudySchedule = require('../models/StudySchedule');
 
 const { protect, authorize } = require('../middleware/authMiddleware');
+const { generateStudyPlan, getRecommendations } = require('../utils/aiHelper');
 
 // --- HELPER: Generate JWT ---
 const generateToken = (id) => {
@@ -608,7 +610,251 @@ router.post('/forum/posts/:id/upvote', protect, async (req, res) => {
     }
     await post.save();
     res.json(post);
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// ==========================================
+// AI STUDY PLANNER ROUTES
+// ==========================================
+
+// Generate AI Study Plan
+router.post('/study/generate', protect, async (req, res) => {
+  try {
+    const { title, examDate, dailyStudyHours, targetSubjects } = req.body;
+    
+    // Get user's weak areas from TopicProgress
+    const weakProgress = await TopicProgress.find({ 
+      userId: req.user._id, 
+      confidenceScore: { $lt: 50 } 
+    }).populate('topicId');
+    
+    const weakAreas = weakProgress.map(p => p.topicId?.name || "General Prep");
+
+    // Update user profile with new goals
+    const user = await User.findById(req.user._id);
+    user.profile.studyGoals = {
+      examDate,
+      dailyStudyHours,
+      targetSubjects,
+      examName: title
+    };
+    await user.save();
+
+    // Call AI to generate plan
+    const aiSchedule = await generateStudyPlan(
+      { examDate, dailyStudyHours },
+      targetSubjects,
+      weakAreas
+    );
+
+    // Save Study Schedule to DB
+    const studySchedule = await StudySchedule.create({
+      userId: req.user._id,
+      title,
+      startDate: new Date(),
+      endDate: new Date(examDate),
+      dailyStudyHours,
+      schedule: aiSchedule.map(day => ({
+        date: new Date(day.date),
+        tasks: day.tasks.map(task => ({
+          name: task.name,
+          duration: task.duration,
+          priority: task.priority
+        }))
+      })),
+      aiContext: {
+        userGoals: title,
+        weakAreas
+      }
+    });
+
+    res.status(201).json(studySchedule);
+  } catch (error) {
+    console.error("AI Generate Error:", error);
+    res.status(500).json({ message: "Failed to generate AI Study Plan" });
+  }
+});
+
+// Get Current Study Plan
+router.get('/study/current', protect, async (req, res) => {
+  try {
+    const schedule = await StudySchedule.findOne({ 
+      userId: req.user._id 
+    }).sort({ createdAt: -1 }); // Get latest
+    
+    if (!schedule) return res.json(null);
+    res.json(schedule);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// Update Task Completion
+router.put('/study/task/status', protect, async (req, res) => {
+  try {
+    const { scheduleId, dateIndex, taskIndex, isCompleted } = req.body;
+    
+    const schedule = await StudySchedule.findById(scheduleId);
+    if (!schedule) return res.status(404).json({ message: 'Schedule not found' });
+
+    // Ensure it's the user's schedule
+    if (schedule.userId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Not authorized' });
+    }
+
+    schedule.schedule[dateIndex].tasks[taskIndex].isCompleted = isCompleted;
+    await schedule.save();
+
+    // Update XP
+    if (isCompleted) {
+      const user = await User.findById(req.user._id);
+      user.gamification.xp += 20;
+      await user.save();
+    }
+
+    res.json(schedule);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// Get AI Recommendations
+router.get('/study/recommendations', protect, async (req, res) => {
+  try {
+    const weakProgress = await TopicProgress.find({ 
+      userId: req.user._id, 
+      confidenceScore: { $lt: 50 } 
+    }).populate('topicId');
+    
+    const weakAreas = weakProgress.map(p => p.topicId?.name);
+    
+    // Performance data for AI
+    const performanceData = {
+      xp: req.user.gamification.xp,
+      level: req.user.gamification.level,
+      streak: req.user.gamification.streak
+    };
+
+    const recommendations = await getRecommendations(weakAreas, performanceData);
+    res.json(recommendations);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// ==========================================
+// RESOURCE ROUTES
+// ==========================================
+
+router.get('/resources', async (req, res) => {
+  try {
+    const resources = await Resource.find({ isPublic: true }).sort({ createdAt: -1 });
+    res.json(resources);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+router.post('/resources', protect, async (req, res) => {
+  try {
+    const { title, description, category, type, url, tags } = req.body;
+    const resource = await Resource.create({
+      title,
+      description,
+      category,
+      type,
+      url,
+      tags,
+      addedBy: req.user._id,
+      isPublic: req.user.role === 'admin' // Only admin resources are public by default
+    });
+    res.status(201).json(resource);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+router.delete('/resources/:id', protect, async (req, res) => {
+  try {
+    const resource = await Resource.findById(req.params.id);
+    if (!resource) return res.status(404).json({ message: 'Resource not found' });
+    
+    // Only the owner or admin can delete
+    if (resource.addedBy.toString() !== req.user._id.toString() && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Not authorized' });
+    }
+
+    await resource.deleteOne();
+    res.json({ message: 'Resource removed' });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// Get AI Performance Predictions
+router.get('/study/predict', protect, async (req, res) => {
+  try {
+    const schedule = await StudySchedule.findOne({ userId: req.user._id }).sort({ createdAt: -1 });
+    if (!schedule) return res.json({ prediction: "No active plan to predict." });
+
+    const allTasks = schedule.schedule.flatMap(d => d.tasks);
+    const completedTasks = allTasks.filter(t => t.isCompleted).length;
+    const totalTasks = allTasks.length;
+    
+    const daysSinceStart = Math.max(1, Math.floor((new Date() - new Date(schedule.startDate)) / (1000 * 60 * 60 * 24)));
+    const daysRemaining = Math.max(1, Math.floor((new Date(schedule.endDate) - new Date()) / (1000 * 60 * 60 * 24)));
+    
+    const currentRate = completedTasks / daysSinceStart;
+    const tasksRemaining = totalTasks - completedTasks;
+    const requiredRate = tasksRemaining / daysRemaining;
+    
+    const predictedCompletionDate = new Date();
+    predictedCompletionDate.setDate(predictedCompletionDate.getDate() + (tasksRemaining / Math.max(0.1, currentRate)));
+
+    res.json({
+      completionRate: Math.round((completedTasks / totalTasks) * 100),
+      currentDailyRate: currentRate.toFixed(2),
+      requiredDailyRate: requiredRate.toFixed(2),
+      predictedCompletionDate,
+      isOnTrack: currentRate >= requiredRate,
+      insight: currentRate >= requiredRate 
+        ? "You are currently on track to finish your goals!" 
+        : `You need to increase your study pace by ${((requiredRate - currentRate) * schedule.dailyStudyHours).toFixed(1)} hours/day to finish on time.`
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// AI Study Assistant Chatbot
+router.post('/study/chat', protect, async (req, res) => {
+  try {
+    const { message } = req.body;
+    const { GoogleGenerativeAI } = require("@google/generative-ai");
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
+
+    const chat = model.startChat({
+      history: [
+        {
+          role: "user",
+          parts: [{ text: "You are a helpful study assistant. Help me with my study topics, explain concepts, and provide study tips." }],
+        },
+        {
+          role: "model",
+          parts: [{ text: "Hello! I'm your AI Study Assistant. How can I help you today?" }],
+        },
+      ],
+    });
+
+    const result = await chat.sendMessage(message);
+    const response = await result.response;
+    res.json({ reply: response.text() });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
 });
 
 module.exports = router;

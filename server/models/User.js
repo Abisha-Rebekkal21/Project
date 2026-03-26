@@ -17,6 +17,12 @@ const UserSchema = new mongoose.Schema({
     linkedinProfile: { type: String },
     portfolio: { type: String },
     targetRole: { type: String, default: 'Software Engineer' },
+    studyGoals: {
+      examDate: { type: Date },
+      dailyStudyHours: { type: Number, default: 4 },
+      targetSubjects: [{ type: String }],
+      examName: { type: String }
+    },
     languageProficiency: [{
       language: { type: String, enum: ['C', 'C++', 'Java', 'Python', 'JavaScript'] },
       confidence: { type: Number, default: 0 }, // 0-100

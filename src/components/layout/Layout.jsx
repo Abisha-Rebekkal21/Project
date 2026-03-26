@@ -2,11 +2,12 @@ import React from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { 
-  FiHome, FiTarget, FiCode, FiBriefcase, FiUser, FiLogOut, FiMenu, FiX, FiLayers, FiTrendingUp, FiAward, FiShield, FiFileText, FiMessageSquare, FiBook, FiUsers, FiMessageCircle
+  FiHome, FiTarget, FiCode, FiBriefcase, FiUser, FiLogOut, FiMenu, FiX, FiLayers, FiTrendingUp, FiAward, FiShield, FiFileText, FiMessageSquare, FiBook, FiUsers, FiMessageCircle, FiCalendar
 } from 'react-icons/fi';
 import { useAuth } from '../../context/AuthContext';
 import logo from '../../assets/logo.svg';
 import QuickActionFab from '../ui/QuickActionFab';
+import StudyChatbot from '../../features/intelligence/StudyChatbot';
 
 const Layout = () => {
   const { user, logout } = useAuth();
@@ -16,6 +17,7 @@ const Layout = () => {
 
   const navItems = [
     { name: 'Dashboard', icon: <FiHome />, path: '/' },
+    { name: 'Study Planner', icon: <FiCalendar />, path: '/study-planner' },
     { name: 'Topics', icon: <FiLayers />, path: '/topics' },
     { name: 'DSA Tracker', icon: <FiCode />, path: '/problems' },
     { name: 'Leaderboard', icon: <FiTrendingUp />, path: '/leaderboard' },
@@ -174,6 +176,9 @@ const Layout = () => {
           <Outlet />
         </div>
       </main>
+
+      {/* AI Chatbot Assistant */}
+      <StudyChatbot />
 
       <QuickActionFab />
     </div>
